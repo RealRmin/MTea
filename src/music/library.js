@@ -26,4 +26,16 @@ function listTracks(dir, extensions) {
     .map((track, index) => ({ ...track, number: index + 1 }));
 }
 
-module.exports = { listTracks };
+/**
+ * Finds local tracks whose title or file name contains the query.
+ */
+function searchTracks(tracks, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return [];
+  return tracks.filter(
+    (track) =>
+      track.title.toLowerCase().includes(needle) || track.filename.toLowerCase().includes(needle)
+  );
+}
+
+module.exports = { listTracks, searchTracks };

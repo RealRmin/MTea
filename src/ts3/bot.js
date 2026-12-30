@@ -25,7 +25,7 @@ function matchesSupportChannel(channelName, patterns) {
  * Starts the TeamSpeak part: presence group, helper pokes, attendance tracking.
  * Returns the TeamSpeak client so the caller can shut it down.
  */
-async function startTs3Bot({ config, tracker, log = console.log }) {
+async function startTs3Bot({ config, tracker, commands, log = console.log }) {
   const cfg = config.ts3;
   const connectParams = {
     host: cfg.host,
@@ -179,6 +179,28 @@ async function startTs3Bot({ config, tracker, log = console.log }) {
 
   ts3.on("clientdisconnect", (event) => {
     onDisconnect(event.client).catch((err) => log(`[ts3] leave handler error: ${err.message}`));
+  });
+
+  async function onTextMessage(invoker, msg) {
+    if (!invoker || isQueryClient(invoker)) return;
+    const text = String(msg || "").trim();
+    if (!text) return;
+    log(`[ts3] ${invoker.nickname}: ${text}`);
+    if (!commands) return;
+    let answer = "";
+    try {
+      answer = await commands.handleText(text, invoker);
+    } catch (err) {
+      answer = `خطا: ${err.message}`;
+    }
+    if (!answer) return;
+    await ts3.sendTextMessage(invoker.clid, 1, String(answer).slice(0, 1000)).catch((err) => {
+      log(`[ts3] cannot answer ${invoker.nickname}: ${err.message}`);
+    });
+  }
+
+  ts3.on("textmessage", (event) => {
+    onTextMessage(event.invoker, event.msg).catch((err) => log(`[ts3] chat handler error: ${err.message}`));
   });
 
   ts3.on("error", (err) => log(`[ts3] error: ${err.message}`));

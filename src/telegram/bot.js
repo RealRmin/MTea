@@ -1,22 +1,27 @@
 const path = require("path");
 const { Telegraf, Markup } = require("telegraf");
-const { listTracks } = require("../music/library");
 const { Player } = require("../music/player");
+const { isUrl } = require("../music/sources");
 
 const MAX_MESSAGE = 3500;
 
 const helpText = [
   "سلام! من ربات MTEA هستم.",
   "",
-  "🎵 موسیقی:",
-  "/songs — فهرست آهنگ‌های فولدر لوکال",
-  "یک شماره بفرستید — همان آهنگ پخش می‌شود",
-  "/next — آهنگ بعدی",
-  "/shuffle — به‌هم‌ریختن ترتیب پخش",
-  "/pause و /resume و /stop — کنترل صف پخش",
+  "🎵 آهنگ‌های لوکال:",
+  "/songs — فهرست آهنگ‌ها با شماره",
+  "یک شماره بفرستید — همان آهنگ ارسال می‌شود",
+  "",
+  "🔎 آهنگ از اینترنت:",
+  "/song اسم آهنگ — از SoundCloud پیدا و دانلود می‌کند",
+  "/search متن — جست‌وجو در لوکال و SoundCloud",
+  "لینک آهنگ یا پلی‌لیست را بفرستید — دانلود و ارسال می‌شود",
+  "",
+  "⏯ صف پخش:",
+  "/next، /shuffle، /pause، /resume، /stop",
   "",
   "📊 حضور:",
-  "/report — گزارش حضور امروز اعضای TeamSpeak",
+  "/report — گزارش حضور امروز TeamSpeak",
 ].join("\n");
 
 function chunkLines(lines, max = MAX_MESSAGE) {
@@ -48,16 +53,16 @@ function playerKeyboard() {
   ]).reply_markup;
 }
 
-function createTelegramBot({ config, tracker }) {
+function createTelegramBot({ config, tracker, music }) {
   const { token, adminChatIds } = config.telegram;
   if (!token) throw new Error("TELEGRAM_BOT_TOKEN is empty");
 
   const bot = new Telegraf(token);
-  const player = new Player(listTracks(config.music.dir, config.music.extensions));
+  const player = new Player(music.list());
   const allowed = new Set(adminChatIds);
 
   function refreshTracks() {
-    player.setTracks(listTracks(config.music.dir, config.music.extensions));
+    player.setTracks(music.list());
     return player.tracks;
   }
 
@@ -75,11 +80,11 @@ function createTelegramBot({ config, tracker }) {
     if (ctx && ctx.chat) ctx.reply("خطایی رخ داد. دوباره تلاش کنید.").catch(() => {});
   });
 
-  async function sendTrack(ctx, track, note = "") {
-    const caption = [`🎵 ${track.title}`, note].filter(Boolean).join("\n");
+  async function sendFileAt(ctx, file, note = "") {
+    const caption = [`🎵 ${file.title}`, note].filter(Boolean).join("\n");
     await ctx.telegram.sendAudio(
       ctx.chat.id,
-      { source: track.path, filename: path.basename(track.path) },
+      { source: file.path, filename: path.basename(file.path) },
       { caption, reply_markup: playerKeyboard() }
     );
   }
@@ -102,14 +107,72 @@ function createTelegramBot({ config, tracker }) {
     if (!track) {
       return ctx.reply("این شماره در فهرست نیست. /songs را بزنید.");
     }
-    await sendTrack(ctx, track);
+    await sendFileAt(ctx, track);
   }
 
   async function playNext(ctx, note = "") {
     refreshTracks();
     const track = player.next(ctx.chat.id);
     if (!track) return ctx.reply("صف پخش خالی است. اول یک شماره بفرستید.");
-    await sendTrack(ctx, track, note);
+    await sendFileAt(ctx, track, note);
+  }
+
+  async function sendDownloads(ctx, files, source = "") {
+    const note = source ? `از ${source}` : "";
+    for (const file of files) await sendFileAt(ctx, file, note);
+  }
+
+  async function handleLink(ctx, url) {
+    if (!music.downloadEnabled) return ctx.reply("دانلود آنلاین خاموش است (DOWNLOAD_ENABLED=false).");
+    await ctx.reply("⏳ در حال دانلود… این کار کمی طول می‌کشد.");
+    try {
+      const files = await music.fetchLink(url);
+      refreshTracks();
+      await sendDownloads(ctx, files, files.length > 1 ? "پلی‌لیست" : "");
+      if (files.length > 1) await ctx.reply(`✅ ${files.length} آهنگ دانلود و ارسال شد.`);
+    } catch (err) {
+      await ctx.reply(`❌ دانلود نشد: ${err.message}`);
+    }
+  }
+
+  async function handleSongQuery(ctx, query) {
+    if (!music.downloadEnabled) return ctx.reply("دانلود آنلاین خاموش است (DOWNLOAD_ENABLED=false).");
+    const local = music.searchLocal(query);
+    if (local.length > 0) {
+      refreshTracks();
+      const track = player.find(local[0].number);
+      if (track) await player.play(ctx.chat.id, track.number);
+      return sendFileAt(ctx, local[0], "از کتابخانه");
+    }
+    await ctx.reply(`⏳ «${query}» را در SoundCloud پیدا می‌کنم…`);
+    try {
+      const { files, source } = await music.fetchByQuery(query);
+      await sendDownloads(ctx, files, source);
+    } catch (err) {
+      await ctx.reply(`❌ پیدا یا دانلود نشد: ${err.message}`);
+    }
+  }
+
+  async function handleSearch(ctx, query) {
+    const local = music.searchLocal(query);
+    const lines = [`🔎 «${query}»`];
+    if (local.length > 0) {
+      lines.push("", "در کتابخانه:");
+      for (const track of local.slice(0, 10)) lines.push(`${track.number}. ${track.title}`);
+    }
+    if (music.downloadEnabled) {
+      try {
+        const online = await music.searchOnline(query, { limit: 5 });
+        if (online.length > 0) {
+          lines.push("", "در SoundCloud (لینک را بفرستید یا /song را بزنید):");
+          for (const item of online) lines.push(`• ${item.title}\n  ${item.url}`);
+        }
+      } catch (err) {
+        lines.push("", `جست‌وجوی آنلاین کار نکرد: ${err.message}`);
+      }
+    }
+    if (lines.length === 1) lines.push("", "چیزی پیدا نشد.");
+    for (const chunk of chunkLines(lines)) await ctx.reply(chunk, { disable_web_page_preview: true });
   }
 
   bot.start((ctx) => ctx.reply(helpText));
@@ -118,9 +181,23 @@ function createTelegramBot({ config, tracker }) {
   bot.command(["songs", "music", "list"], sendTrackList);
 
   bot.command("play", (ctx) => {
-    const number = Number((ctx.message.text || "").split(/\s+/)[1]);
-    if (!Number.isInteger(number)) return ctx.reply("شماره را بعد از دستور بنویسید. مثال: /play 2");
-    return playNumber(ctx, number);
+    const arg = (ctx.message.text || "").split(/\s+/).slice(1).join(" ").trim();
+    if (!arg) return ctx.reply("شماره یا اسم آهنگ را بعد از دستور بنویسید. مثال: /play 2");
+    if (/^\d{1,4}$/.test(arg)) return playNumber(ctx, Number(arg));
+    return handleSongQuery(ctx, arg);
+  });
+
+  bot.command(["song", "download", "dl"], (ctx) => {
+    const query = (ctx.message.text || "").split(/\s+/).slice(1).join(" ").trim();
+    if (!query) return ctx.reply("اسم آهنگ را بنویسید. مثال: /song esfand");
+    if (isUrl(query)) return handleLink(ctx, query);
+    return handleSongQuery(ctx, query);
+  });
+
+  bot.command("search", (ctx) => {
+    const query = (ctx.message.text || "").split(/\s+/).slice(1).join(" ").trim();
+    if (!query) return ctx.reply("متن جست‌وجو را بنویسید. مثال: /search esfand");
+    return handleSearch(ctx, query);
   });
 
   bot.command("next", (ctx) => playNext(ctx));
@@ -145,7 +222,7 @@ function createTelegramBot({ config, tracker }) {
     const session = player.resume(ctx.chat.id);
     return ctx.reply(
       session.current
-        ? `▶️ صف پخش ادامه دارد: «${session.current.title}».\nدکمهی بعدی را بزنید.`
+        ? `▶️ صف پخش ادامه دارد: «${session.current.title}».\nدکمه‌ی بعدی را بزنید.`
         : "▶️ صف پخش فعال شد."
     );
   });
@@ -182,9 +259,31 @@ function createTelegramBot({ config, tracker }) {
 
   bot.on("text", async (ctx) => {
     const text = (ctx.message.text || "").trim();
-    if (!/^\d{1,4}$/.test(text)) return;
-    await playNumber(ctx, Number(text));
+    if (!text || text.startsWith("/")) return;
+    if (isUrl(text)) return handleLink(ctx, text);
+    if (/^\d{1,4}$/.test(text)) return playNumber(ctx, Number(text));
+    return undefined;
   });
+
+  async function sendAudioToAdmins(files, note = "") {
+    if (adminChatIds.length === 0) return 0;
+    let sent = 0;
+    for (const chatId of adminChatIds) {
+      for (const file of files) {
+        try {
+          await bot.telegram.sendAudio(
+            chatId,
+            { source: file.path, filename: path.basename(file.path) },
+            { caption: [`🎵 ${file.title}`, note].filter(Boolean).join("\n") }
+          );
+          sent += 1;
+        } catch (err) {
+          console.error(`[telegram] cannot send to ${chatId}: ${err.message}`);
+        }
+      }
+    }
+    return sent;
+  }
 
   async function sendReport(text) {
     if (adminChatIds.length === 0) {
@@ -203,7 +302,7 @@ function createTelegramBot({ config, tracker }) {
     return sent;
   }
 
-  return { bot, sendReport };
+  return { bot, sendReport, sendAudioToAdmins };
 }
 
-module.exports = { createTelegramBot, playerKeyboard };
+module.exports = { createTelegramBot, playerKeyboard, helpText };

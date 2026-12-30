@@ -7,3 +7,6 @@ music/*
 *.log
 .freebuff/
 .DS_Store
+
+__pycache__/
+*.pyc

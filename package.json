@@ -1,16 +1,17 @@
 {
   "name": "mtea-bot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "TeamSpeak bot: presence group, support pokes, attendance reports. Telegram bot: local music player.",
+  "description": "TeamSpeak bot (presence group, support pokes, attendance reports) with an optional Telegram music bot, an online music search and a web panel with self test.",
   "main": "src/index.js",
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "start": "node src/index.js",
+    "panel": "PANEL_ENABLED=true node src/index.js",
     "setup": "bash setup.sh",
-    "check": "node --check src/index.js && node --check src/config.js && node --check src/lib/store.js && node --check src/presence/tracker.js && node --check src/ts3/bot.js && node --check src/music/library.js && node --check src/music/player.js && node --check src/telegram/bot.js"
+    "check": "node --check src/index.js && node --check src/config.js && node --check src/lib/store.js && node --check src/presence/tracker.js && node --check src/ts3/bot.js && node --check src/music/library.js && node --check src/music/player.js && node --check src/music/sources.js && node --check src/music/service.js && node --check src/telegram/bot.js && node --check src/web/panel.js"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

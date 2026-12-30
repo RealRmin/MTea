@@ -27,10 +27,12 @@ function envList(name, fallback = []) {
     .filter(Boolean);
 }
 
+const ts3Host = env("TS3_HOST");
+
 const config = {
   ts3: {
-    enabled: envBool("TS3_ENABLED", true),
-    host: env("TS3_HOST", "127.0.0.1"),
+    enabled: envBool("TS3_ENABLED", true) && Boolean(ts3Host),
+    host: ts3Host || "127.0.0.1",
     queryPort: envNumber("TS3_QUERY_PORT", 10011),
     serverPort: env("TS3_SERVER_PORT") ? envNumber("TS3_SERVER_PORT", 9987) : undefined,
     username: env("TS3_QUERY_USER", "serveradmin"),
@@ -77,6 +79,21 @@ const config = {
       ".aac",
     ]).map((ext) => (ext.startsWith(".") ? ext : `.${ext}`)),
   },
+  download: {
+    enabled: envBool("DOWNLOAD_ENABLED", true),
+    bin: env("YTDLP_PATH", "yt-dlp"),
+    ffmpeg: env("FFMPEG_PATH", "ffmpeg"),
+    maxTracks: envNumber("MAX_PLAYLIST_TRACKS", 10),
+    dir: path.resolve(env("DOWNLOAD_DIR", "music/downloads")),
+  },
+  panel: {
+    enabled: envBool("PANEL_ENABLED", true),
+    host: env("PANEL_HOST", "127.0.0.1"),
+    port: envNumber("PANEL_PORT", 8080),
+    key: env("PANEL_KEY"),
+  },
 };
+
+config.telegram.enabled = Boolean(config.telegram.token);
 
 module.exports = config;
